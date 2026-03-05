@@ -110,6 +110,12 @@ make DATA_FILE=/usr/local/etc/users.age
 sudo make install DATA_FILE=/usr/local/etc/users.age
 ```
 
+Want to disable the `--set` feature? (read-only build for stricter deployments)
+```bash
+make DISABLE_AGE_SET=1
+sudo make install
+```
+
 ## Compatible Platforms
 
 - Linux (glibc, musl)

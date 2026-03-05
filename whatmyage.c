@@ -13,6 +13,10 @@
 #define DATA_FILE "/etc/users.age"
 #endif
 
+#ifndef DISABLE_AGE_SET
+#define DISABLE_AGE_SET 0
+#endif
+
 static const struct {
     int min_age;
     const char *label;
@@ -50,7 +54,9 @@ static int check_data_file(const char *path) {
     return 0;
 }
 
+#if !DISABLE_AGE_SET
 static int is_valid_yob(const char *s) {
+    (void)s;
     if (!s || *s == '\0') return 0;
     while (*s) {
         if (!isdigit((unsigned char)*s)) return 0;
@@ -58,7 +64,9 @@ static int is_valid_yob(const char *s) {
     }
     return 1;
 }
+#endif
 
+#if !DISABLE_AGE_SET
 static int set_yob(const char *path, const char *username, const char *yob_str) {
     FILE *rf = fopen(path, "r");
     char *buffer = NULL;
@@ -157,28 +165,40 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
 
     return 0;
 }
+#endif
 
 static void print_help(const char *prog) {
-    printf("Usage: %s [-h|--help] [-s|--set YEAR]\n", prog);
-    printf("\n");
+    printf("Usage: %s [-h|--help]", prog);
+#if !DISABLE_AGE_SET
+    printf(" [-s|--set YEAR]");
+#endif
+    printf("\n\n");
     printf("Options:\n");
     printf("  -h, --help     Show this help message\n");
+#if !DISABLE_AGE_SET
     printf("  -s, --set YEAR Set year of birth for current user\n");
+#endif
 }
 
 int main(int argc, char *argv[]) {
     int help_mode = 0;
     int set_mode = 0;
+#if !DISABLE_AGE_SET
     char *set_value = NULL;
+#endif
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             help_mode = 1;
         } else if (strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--set") == 0) {
+#if !DISABLE_AGE_SET
             set_mode = 1;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 set_value = argv[++i];
             }
+#else
+            set_mode = 1;
+#endif
         }
     }
 
@@ -197,6 +217,7 @@ int main(int argc, char *argv[]) {
     }
 
     if (set_mode) {
+#if !DISABLE_AGE_SET
         if (!set_value) {
             fprintf(stderr, "Error: --set requires a year value\n");
             return 1;
@@ -215,6 +236,10 @@ int main(int argc, char *argv[]) {
         setuid(real_uid);
         printf("OK\n");
         return 0;
+#else
+        fprintf(stderr, "Error: --set is disabled in this build\n");
+        return 1;
+#endif
     }
 
     if (check_data_file(DATA_FILE) != 0) {
