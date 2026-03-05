@@ -1,6 +1,6 @@
 # whatmyage
 
-My take on the hyped trend of age verification laws going around lately. A simple setuid helper that tells you the age bracket of the current user. That's it.
+My take on the hyped trend of age verification laws going around lately. A simple helper that tells you the age bracket of the current user. I could slab this sucker into my custom built distro and take that law off my mind. That's it.
 
 ## Why?
 

@@ -7,6 +7,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <ctype.h>
 
 #ifndef DATA_FILE
 #define DATA_FILE "/etc/users.age"
@@ -27,6 +28,9 @@ static const struct {
 static int check_data_file(const char *path) {
     struct stat st;
     if (stat(path, &st) != 0) {
+        if (errno == ENOENT) {
+            return 0;
+        }
         fprintf(stderr, "Error: Cannot stat %s: %s\n", path, strerror(errno));
         return -1;
     }
@@ -46,17 +50,174 @@ static int check_data_file(const char *path) {
     return 0;
 }
 
-int main(void) {
+static int is_valid_yob(const char *s) {
+    if (!s || *s == '\0') return 0;
+    while (*s) {
+        if (!isdigit((unsigned char)*s)) return 0;
+        s++;
+    }
+    return 1;
+}
+
+static int set_yob(const char *path, const char *username, const char *yob_str) {
+    FILE *rf = fopen(path, "r");
+    char *buffer = NULL;
+    size_t buffer_size = 0;
+    size_t buffer_len = 0;
+    int found = 0;
+
+    if (rf) {
+        char line[256];
+        while (fgets(line, sizeof(line), rf)) {
+            char name[128];
+            int yob;
+            if (sscanf(line, "%127[^:]:%d", name, &yob) == 2) {
+                size_t needed;
+                if (strcmp(name, username) == 0) {
+                    found = 1;
+                    needed = snprintf(NULL, 0, "%s:%s\n", username, yob_str) + 1;
+                } else {
+                    needed = snprintf(NULL, 0, "%s:%d\n", name, yob) + 1;
+                }
+                char *new = realloc(buffer, buffer_size + needed);
+                if (!new) {
+                    free(buffer);
+                    fclose(rf);
+                    return -1;
+                }
+                buffer = new;
+                buffer_size += needed;
+                if (strcmp(name, username) == 0) {
+                    buffer_len += snprintf(buffer + buffer_len, needed, "%s:%s\n", username, yob_str);
+                } else {
+                    buffer_len += snprintf(buffer + buffer_len, needed, "%s:%d\n", name, yob);
+                }
+            } else {
+                size_t len = strlen(line);
+                char *new = realloc(buffer, buffer_size + len + 1);
+                if (!new) {
+                    free(buffer);
+                    fclose(rf);
+                    return -1;
+                }
+                buffer = new;
+                memcpy(buffer + buffer_len, line, len + 1);
+                buffer_len += len;
+                buffer_size += len + 1;
+            }
+        }
+        fclose(rf);
+    }
+
+    if (!found) {
+        size_t needed = snprintf(NULL, 0, "%s:%s\n", username, yob_str) + 1;
+        char *new = realloc(buffer, buffer_size + needed);
+        if (!new) {
+            free(buffer);
+            return -1;
+        }
+        buffer = new;
+        snprintf(buffer + buffer_len, needed, "%s:%s\n", username, yob_str);
+    }
+
+    char *dir = strdup(path);
+    if (!dir) {
+        free(buffer);
+        return -1;
+    }
+    char *last_slash = strrchr(dir, '/');
+    if (last_slash) {
+        *last_slash = '\0';
+    }
+    char tmppath[strlen(dir) + 20];
+    snprintf(tmppath, sizeof(tmppath), "%s/.whatmyage.XXXXXX", dir);
+    free(dir);
+
+    int fd = mkstemp(tmppath);
+    if (fd < 0) {
+        free(buffer);
+        return -1;
+    }
+    fchmod(fd, 0600);
+    FILE *wf = fdopen(fd, "w");
+    if (!wf) {
+        close(fd);
+        free(buffer);
+        unlink(tmppath);
+        return -1;
+    }
+    fputs(buffer, wf);
+    fclose(wf);
+    free(buffer);
+
+    if (rename(tmppath, path) != 0) {
+        unlink(tmppath);
+        return -1;
+    }
+
+    return 0;
+}
+
+static void print_help(const char *prog) {
+    printf("Usage: %s [-h|--help] [-s|--set YEAR]\n", prog);
+    printf("\n");
+    printf("Options:\n");
+    printf("  -h, --help     Show this help message\n");
+    printf("  -s, --set YEAR Set year of birth for current user\n");
+}
+
+int main(int argc, char *argv[]) {
+    int help_mode = 0;
+    int set_mode = 0;
+    char *set_value = NULL;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            help_mode = 1;
+        } else if (strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--set") == 0) {
+            set_mode = 1;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                set_value = argv[++i];
+            }
+        }
+    }
+
+    if (help_mode) {
+        print_help(argv[0]);
+        return 0;
+    }
+
     clearenv();
 
-    if (check_data_file(DATA_FILE) != 0) {
+    uid_t real_uid = getuid();
+    struct passwd *pw = getpwuid(real_uid);
+    if (!pw) {
+        fprintf(stderr, "Error: Cannot determine current user\n");
         return 1;
     }
 
-    uid_t uid = getuid();
-    struct passwd *pw = getpwuid(uid);
-    if (!pw) {
-        printf("undefined\n");
+    if (set_mode) {
+        if (!set_value) {
+            fprintf(stderr, "Error: --set requires a year value\n");
+            return 1;
+        }
+        if (!is_valid_yob(set_value)) {
+            fprintf(stderr, "Error: year must be a valid number\n");
+            return 1;
+        }
+        if (check_data_file(DATA_FILE) != 0) {
+            return 1;
+        }
+        if (set_yob(DATA_FILE, pw->pw_name, set_value) != 0) {
+            fprintf(stderr, "Error: Failed to update %s\n", DATA_FILE);
+            return 1;
+        }
+        setuid(real_uid);
+        printf("OK\n");
+        return 0;
+    }
+
+    if (check_data_file(DATA_FILE) != 0) {
         return 1;
     }
 
@@ -65,6 +226,8 @@ int main(void) {
         printf("undefined\n");
         return 1;
     }
+
+    setuid(real_uid);
 
     time_t now = time(NULL);
     struct tm *tm_now = localtime(&now);
