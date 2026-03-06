@@ -30,6 +30,8 @@ static const struct {
     { 0,   NULL }
 };
 
+#define BRACKETS_SIZE (sizeof(BRACKETS) / sizeof(BRACKETS[0]))
+
 static int check_data_file(const char *path) {
     struct stat st;
     if (stat(path, &st) != 0) {
@@ -93,10 +95,11 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
                 }
                 buffer = new;
                 buffer_size += needed;
+                size_t remaining = buffer_size - buffer_len;
                 if (strcmp(name, username) == 0) {
-                    buffer_len += snprintf(buffer + buffer_len, needed, "%s:%s\n", username, yob_str);
+                    buffer_len += snprintf(buffer + buffer_len, remaining, "%s:%s\n", username, yob_str);
                 } else {
-                    buffer_len += snprintf(buffer + buffer_len, needed, "%s:%d\n", name, yob);
+                    buffer_len += snprintf(buffer + buffer_len, remaining, "%s:%d\n", name, yob);
                 }
             } else {
                 size_t len = strlen(line);
@@ -124,7 +127,8 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
         }
         buffer = new;
         buffer_size += needed;
-        buffer_len += snprintf(buffer + buffer_len, needed, "%s:%s\n", username, yob_str);
+        size_t remaining = buffer_size - buffer_len;
+        buffer_len += snprintf(buffer + buffer_len, remaining, "%s:%s\n", username, yob_str);
     }
 
     char *dir = strdup(path);
@@ -170,6 +174,7 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
         close(fd);
         free(buffer);
         unlink(tmppath);
+        free(tmppath);
         return -1;
     }
     fputs(buffer, wf);
@@ -300,7 +305,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    for (int i = 0; BRACKETS[i].label != NULL; i++) {
+    for (int i = 0; i + 1 < (int)BRACKETS_SIZE && BRACKETS[i].label != NULL; i++) {
         int next_min = BRACKETS[i + 1].min_age;
         if (BRACKETS[i + 1].label == NULL || age < next_min) {
             printf("%s\n", BRACKETS[i].label);
