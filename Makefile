@@ -2,15 +2,23 @@ PREFIX ?= /usr/local
 DESTDIR ?=
 BIN = whatmyage
 DATA_FILE ?= /etc/users.age
-DISABLE_AGE_SET ?= 0
+ALLOW_USER_SET ?= 1
 
 CC ?= gcc
-CFLAGS ?= -Wall -Wextra -DDATA_FILE=\"$(DATA_FILE)\" -DDISABLE_AGE_SET=$(DISABLE_AGE_SET)
+
+-include config.mk
+
+CFLAGS += -Wall -Wextra -DDATA_FILE=\"$(DATA_FILE)\" -DALLOW_USER_SET=$(ALLOW_USER_SET)
 
 all: $(BIN)
 
-$(BIN): whatmyage.c
+$(BIN): whatmyage.c config.mk
 	$(CC) $(CFLAGS) -o $@ $<
+
+config.mk:
+	@echo "# Auto-generated - do not edit" > $@
+	@echo "DATA_FILE := $(DATA_FILE)" >> $@
+	@echo "ALLOW_USER_SET := $(ALLOW_USER_SET)" >> $@
 
 install: $(BIN)
 	install -d $(DESTDIR)$(PREFIX)/bin
@@ -23,6 +31,6 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/$(BIN)
 
 clean:
-	rm -f $(BIN)
+	rm -f $(BIN) config.mk
 
 .PHONY: all install uninstall clean

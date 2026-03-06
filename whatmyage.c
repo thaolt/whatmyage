@@ -8,13 +8,14 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <ctype.h>
+#include <limits.h>
 
 #ifndef DATA_FILE
 #define DATA_FILE "/etc/users.age"
 #endif
 
-#ifndef DISABLE_AGE_SET
-#define DISABLE_AGE_SET 0
+#ifndef ALLOW_USER_SET
+#define ALLOW_USER_SET 1
 #endif
 
 static const struct {
@@ -54,7 +55,6 @@ static int check_data_file(const char *path) {
     return 0;
 }
 
-#if !DISABLE_AGE_SET
 static int is_valid_yob(const char *s) {
     (void)s;
     if (!s || *s == '\0') return 0;
@@ -64,9 +64,7 @@ static int is_valid_yob(const char *s) {
     }
     return 1;
 }
-#endif
 
-#if !DISABLE_AGE_SET
 static int set_yob(const char *path, const char *username, const char *yob_str) {
     FILE *rf = fopen(path, "r");
     char *buffer = NULL;
@@ -125,7 +123,8 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
             return -1;
         }
         buffer = new;
-        snprintf(buffer + buffer_len, needed, "%s:%s\n", username, yob_str);
+        buffer_size += needed;
+        buffer_len += snprintf(buffer + buffer_len, needed, "%s:%s\n", username, yob_str);
     }
 
     char *dir = strdup(path);
@@ -137,16 +136,35 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
     if (last_slash) {
         *last_slash = '\0';
     }
-    char tmppath[strlen(dir) + 20];
-    snprintf(tmppath, sizeof(tmppath), "%s/.whatmyage.XXXXXX", dir);
+    size_t dir_len = strlen(dir);
+    if (dir_len + 20 > PATH_MAX) {
+        fprintf(stderr, "Error: path too long\n");
+        free(dir);
+        free(buffer);
+        return -1;
+    }
+    char *tmppath = malloc(dir_len + 20);
+    if (!tmppath) {
+        free(dir);
+        free(buffer);
+        return -1;
+    }
+    snprintf(tmppath, dir_len + 20, "%s/.whatmyage.XXXXXX", dir);
     free(dir);
 
     int fd = mkstemp(tmppath);
     if (fd < 0) {
+        free(tmppath);
         free(buffer);
         return -1;
     }
-    fchmod(fd, 0600);
+    if (fchmod(fd, 0600) != 0) {
+        close(fd);
+        unlink(tmppath);
+        free(tmppath);
+        free(buffer);
+        return -1;
+    }
     FILE *wf = fdopen(fd, "w");
     if (!wf) {
         close(fd);
@@ -160,45 +178,40 @@ static int set_yob(const char *path, const char *username, const char *yob_str) 
 
     if (rename(tmppath, path) != 0) {
         unlink(tmppath);
+        free(tmppath);
         return -1;
     }
+    free(tmppath);
 
     return 0;
 }
-#endif
 
 static void print_help(const char *prog) {
     printf("Usage: %s [-h|--help]", prog);
-#if !DISABLE_AGE_SET
-    printf(" [-s|--set YEAR]");
-#endif
+    printf(" [-s|--set YEAR [USERNAME]]");
     printf("\n\n");
     printf("Options:\n");
-    printf("  -h, --help     Show this help message\n");
-#if !DISABLE_AGE_SET
-    printf("  -s, --set YEAR Set year of birth for current user\n");
-#endif
+    printf("  -h, --help              Show this help message\n");
+    printf("  -s, --set YEAR [USER]   Set year of birth (root can specify user)\n");
 }
 
 int main(int argc, char *argv[]) {
     int help_mode = 0;
     int set_mode = 0;
-#if !DISABLE_AGE_SET
     char *set_value = NULL;
-#endif
+    char *set_username = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             help_mode = 1;
         } else if (strcmp(argv[i], "-s") == 0 || strcmp(argv[i], "--set") == 0) {
-#if !DISABLE_AGE_SET
             set_mode = 1;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 set_value = argv[++i];
             }
-#else
-            set_mode = 1;
-#endif
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                set_username = argv[++i];
+            }
         }
     }
 
@@ -217,7 +230,6 @@ int main(int argc, char *argv[]) {
     }
 
     if (set_mode) {
-#if !DISABLE_AGE_SET
         if (!set_value) {
             fprintf(stderr, "Error: --set requires a year value\n");
             return 1;
@@ -226,20 +238,30 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "Error: year must be a valid number\n");
             return 1;
         }
+
+        if (real_uid != 0) {
+            if (!ALLOW_USER_SET) {
+                fprintf(stderr, "Error: --set is disabled for non-root users\n");
+                return 1;
+            }
+            if (set_username) {
+                fprintf(stderr, "Error: only root can set other users' year\n");
+                return 1;
+            }
+        }
+
+        const char *target_user = set_username ? set_username : pw->pw_name;
+
         if (check_data_file(DATA_FILE) != 0) {
             return 1;
         }
-        if (set_yob(DATA_FILE, pw->pw_name, set_value) != 0) {
+        if (set_yob(DATA_FILE, target_user, set_value) != 0) {
             fprintf(stderr, "Error: Failed to update %s\n", DATA_FILE);
             return 1;
         }
         setuid(real_uid);
         printf("OK\n");
         return 0;
-#else
-        fprintf(stderr, "Error: --set is disabled in this build\n");
-        return 1;
-#endif
     }
 
     if (check_data_file(DATA_FILE) != 0) {

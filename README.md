@@ -110,11 +110,45 @@ make DATA_FILE=/usr/local/etc/users.age
 sudo make install DATA_FILE=/usr/local/etc/users.age
 ```
 
-Want to disable the `--set` feature? (read-only build for stricter deployments)
+## Configuration (config.mk)
+
+On first build, you can customize the installation with these options:
+
 ```bash
-make DISABLE_AGE_SET=1
-sudo make install
+make DATA_FILE=/path/to/users.age ALLOW_USER_SET=0
 ```
+
+These settings are saved to `config.mk` and will be used automatically in subsequent builds.
+
+Options:
+- `DATA_FILE` - Path to the data file (default: `/etc/users.age`)
+- `ALLOW_USER_SET` - Allow non-root users to set their own year of birth (default: `1`)
+  - `1` - Users can set their own year with `--set`
+  - `0` - Only root can use `--set`
+
+To change configuration, run `make clean` first to force a rebuild with new settings:
+```bash
+make clean && make DATA_FILE=/new/path ALLOW_USER_SET=0
+```
+
+To start fresh (remove build artifacts and saved config):
+```bash
+make clean
+```
+
+## Setting Year of Birth
+
+Users can set their own year of birth:
+```bash
+whatmyage --set 1990
+```
+
+Root can set any user's year of birth:
+```bash
+sudo whatmyage --set 1990 username
+```
+
+This works similar to `passwd` - root manages user entries while regular users can only modify their own.
 
 ## Compatible Platforms
 
